@@ -31,6 +31,14 @@ export async function saveAudioBlob(id: string, blob: Blob): Promise<string> {
   return `blob:${id}`;
 }
 
+export async function deleteAudioBlob(id: string): Promise<void> {
+  try {
+    await audioBlobStore.removeItem(id);
+  } catch (_e) {
+    console.error('Failed to delete audio blob:', _e);
+  }
+}
+
 export async function getAudioBlobUrl(blobRef: string): Promise<string> {
   if (!blobRef || blobRef.startsWith('blob:')) {
     const id = blobRef.replace('blob:', '');
@@ -312,4 +320,54 @@ export async function sharePalace(id: string): Promise<string> {
   palace.shareCode = shareCode;
   await localforage.setItem('memory-palaces', list);
   return shareCode;
+}
+
+export interface UnsentBottleData {
+  id: string;
+  blobId: string;
+  duration: number;
+  emotion: EmotionType;
+  content?: string;
+  createdAt: number;
+}
+
+export async function saveUnsentBottle(
+  blob: Blob,
+  duration: number,
+  emotion: EmotionType,
+  content?: string
+): Promise<UnsentBottleData> {
+  const id = `unsent-${Date.now()}`;
+  const blobId = `unsent-blob-${Date.now()}`;
+  await saveAudioBlob(blobId, blob);
+
+  const unsentData: UnsentBottleData = {
+    id,
+    blobId,
+    duration,
+    emotion,
+    content,
+    createdAt: Date.now(),
+  };
+
+  await localforage.setItem('drift-bottle-unsent', unsentData);
+  return unsentData;
+}
+
+export async function getUnsentBottle(): Promise<UnsentBottleData | null> {
+  const data = await localforage.getItem<UnsentBottleData>('drift-bottle-unsent');
+  return data || null;
+}
+
+export async function clearUnsentBottle(): Promise<void> {
+  const data = await localforage.getItem<UnsentBottleData>('drift-bottle-unsent');
+  if (data?.blobId) {
+    await deleteAudioBlob(data.blobId);
+  }
+  await localforage.removeItem('drift-bottle-unsent');
+}
+
+export async function getUnsentBottleBlob(blobId: string): Promise<Blob | null> {
+  const blob = await audioBlobStore.getItem<Blob>(blobId);
+  return blob || null;
 }

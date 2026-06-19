@@ -17,12 +17,25 @@ import {
   Check,
   Flower2,
   Leaf,
+  AlertTriangle,
+  RotateCcw,
+  Trash2,
 } from 'lucide-react';
 import { VoiceRecorder } from '@/components/common/VoiceRecorder';
 import { GazeButton } from '@/components/common/GazeButton';
 import { cn } from '@/lib/utils';
 import type { DriftBottle, EmotionType } from '@/types';
-import { getRandomBottle, sendBottle, getMyBottles, collectBottle } from '@/utils/mockApi';
+import {
+  getRandomBottle,
+  sendBottle,
+  getMyBottles,
+  collectBottle,
+  saveUnsentBottle,
+  getUnsentBottle,
+  clearUnsentBottle,
+  getUnsentBottleBlob,
+  type UnsentBottleData,
+} from '@/utils/mockApi';
 
 type TabType = 'ocean' | 'throw' | 'beach';
 
@@ -425,6 +438,9 @@ export default function DriftBottlePage() {
   const [throwAnimation, setThrowAnimation] = useState(false);
   const [toast, setToast] = useState<{ message: string; type?: 'success' | 'info' } | null>(null);
   const [selectedEmotion, setSelectedEmotion] = useState<EmotionType>('warm');
+  const [unsentBottle, setUnsentBottle] = useState<UnsentBottleData | null>(null);
+  const [showUnsentDialog, setShowUnsentDialog] = useState(false);
+  const [isResending, setIsResending] = useState(false);
 
   const gazeTimerRef = useRef<Record<string, number | null>>({});
   const gazeRafRef = useRef<Record<string, number | null>>({});
@@ -478,6 +494,57 @@ export default function DriftBottlePage() {
       loadMyBottles();
     }
   }, [activeTab, loadMyBottles]);
+
+  useEffect(() => {
+    const checkUnsentBottle = async () => {
+      try {
+        const unsent = await getUnsentBottle();
+        if (unsent) {
+          setUnsentBottle(unsent);
+          setShowUnsentDialog(true);
+        }
+      } catch (_e) {
+        console.error('Failed to check unsent bottle:', _e);
+      }
+    };
+    checkUnsentBottle();
+  }, []);
+
+  const handleResendUnsent = async () => {
+    if (!unsentBottle) return;
+    setIsResending(true);
+    setThrowAnimation(true);
+    try {
+      const blob = await getUnsentBottleBlob(unsentBottle.blobId);
+      if (blob) {
+        await sendBottle(blob, unsentBottle.duration, unsentBottle.emotion, unsentBottle.content);
+        await clearUnsentBottle();
+        setTimeout(() => {
+          setThrowAnimation(false);
+          showToast('瓶子已投入大海 🌊', 'success');
+        }, 2000);
+      } else {
+        throw new Error('Audio blob not found');
+      }
+    } catch {
+      setThrowAnimation(false);
+      showToast('重发失败，请稍后再试', 'info');
+    } finally {
+      setIsResending(false);
+      setShowUnsentDialog(false);
+      setUnsentBottle(null);
+    }
+  };
+
+  const handleDiscardUnsent = async () => {
+    try {
+      await clearUnsentBottle();
+    } catch (_e) {
+      console.error('Failed to clear unsent bottle:', _e);
+    }
+    setShowUnsentDialog(false);
+    setUnsentBottle(null);
+  };
 
   const showToast = (message: string, type?: 'success' | 'info') => {
     setToast({ message, type });
@@ -593,7 +660,13 @@ export default function DriftBottlePage() {
       }, 2000);
     } catch {
       setThrowAnimation(false);
-      showToast('发送失败，请重试', 'info');
+      try {
+        await saveUnsentBottle(blob, duration, selectedEmotion, transcript || undefined);
+        showToast('发送失败，录音已保存，下次进入时可重发', 'info');
+      } catch (saveErr) {
+        console.error('Failed to save unsent bottle:', saveErr);
+        showToast('发送失败，请重试', 'info');
+      }
     }
   };
 
@@ -1081,6 +1154,7 @@ export default function DriftBottlePage() {
                       <VoiceRecorder
                         onRecordingComplete={handleRecordingComplete}
                         maxDuration={180}
+                        enablePreview
                       />
                     </motion.div>
                   )}
@@ -1251,6 +1325,87 @@ export default function DriftBottlePage() {
           </AnimatePresence>
         </div>
       </div>
+
+      <AnimatePresence>
+        {showUnsentDialog && unsentBottle && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-black/70 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ scale: 0.8, opacity: 0, y: 40 }}
+              animate={{ scale: 1, opacity: 1, y: 0 }}
+              exit={{ scale: 0.8, opacity: 0, y: 40 }}
+              transition={{ type: 'spring', damping: 20 }}
+              className="relative w-full max-w-md"
+            >
+              <div className="absolute -inset-1 rounded-3xl bg-gradient-to-br from-amber-400/30 via-rose-400/20 to-amber-400/30 blur-xl" />
+              <div className="relative rounded-3xl bg-gradient-to-br from-[#0f1a3d]/95 via-[#1a2847]/95 to-[#0f2847]/95 border border-white/15 backdrop-blur-xl p-8 shadow-2xl overflow-hidden">
+                <div className="absolute top-0 left-0 w-64 h-64 bg-amber-400/10 rounded-full -translate-x-32 -translate-y-32 blur-3xl" />
+
+                <div className="relative z-10">
+                  <div className="flex items-center gap-3 mb-6">
+                    <div className="w-12 h-12 rounded-full bg-gradient-to-br from-amber-400/20 to-rose-400/20 border border-amber-400/30 flex items-center justify-center">
+                      <AlertTriangle className="w-6 h-6 text-amber-400" />
+                    </div>
+                    <div>
+                      <h3 className="text-xl font-bold text-white/90">上次未发出的瓶子</h3>
+                      <p className="text-white/50 text-sm">
+                        {new Date(unsentBottle.createdAt).toLocaleString('zh-CN')}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="mb-6 p-4 rounded-xl bg-white/5 border border-white/10">
+                    <div className="flex items-center gap-2 text-white/70 text-sm mb-2">
+                      <Clock className="w-4 h-4" />
+                      <span>时长 {Math.floor(unsentBottle.duration / 60)}分{unsentBottle.duration % 60}秒</span>
+                    </div>
+                    {unsentBottle.emotion && (
+                      <div className="flex items-center gap-2 text-white/70 text-sm mb-2">
+                        <Heart className="w-4 h-4" />
+                        <span>情感标签：{EMOTION_CONFIG[unsentBottle.emotion]?.label || unsentBottle.emotion}</span>
+                      </div>
+                    )}
+                    {unsentBottle.content && (
+                      <p className="text-white/60 text-sm line-clamp-3 mt-3 pt-3 border-t border-white/5">
+                        {unsentBottle.content}
+                      </p>
+                    )}
+                  </div>
+
+                  <p className="text-white/70 text-base mb-6 text-center">
+                    是否重新发送这个瓶子？
+                  </p>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <GazeButton
+                      variant="ghost"
+                      icon={<Trash2 className="w-5 h-5" />}
+                      onActivate={handleDiscardUnsent}
+                      className="!min-h-[60px] !py-3 flex-col !gap-1"
+                      disabled={isResending}
+                    >
+                      <span className="text-sm">丢弃</span>
+                    </GazeButton>
+                    <GazeButton
+                      variant="glow"
+                      icon={<RotateCcw className="w-5 h-5" />}
+                      onActivate={handleResendUnsent}
+                      className="!min-h-[60px] !py-3 flex-col !gap-1"
+                      disabled={isResending}
+                    >
+                      <span className="text-sm">重新发送</span>
+                    </GazeButton>
+                  </div>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <BottleModal
         bottle={selectedBottle}
